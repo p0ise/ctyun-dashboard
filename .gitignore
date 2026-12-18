@@ -1,8 +1,7 @@
-# 依赖目录
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+# 本地构建产物
+/ctyun-dashboard
+/ctyun-dashboard.exe
+/work/
 
 # 生产运行时用户数据 (容器挂载目录，不纳入版本控制以保护密码隐私)
 data/*
@@ -11,8 +10,6 @@ data/*
 
 # 临时文件与日志
 *.log
-# 仅忽略仓库根目录下的临时调试脚本；正式回归测试位于 tests/ 且必须纳入版本控制
-/test_*.js
 *.tmp
 .DS_Store
 Thumbs.db
@@ -21,12 +18,8 @@ Thumbs.db
 # 本地旧版前端备份 (不入库)
 app/static_backup_v1/
 
-# 🔒 移动公众协议凭据（方案 B 外置）：绝不入库，缺失时侧车会直接报错
+# 本地凭据与旧版本的持久化记录
 app/ecloud_engine/credentials.json
-app/ecloud_engine/__pycache__/
-**/__pycache__/
-*.pyc
-# 侧车运行时产物：会话 token（免重复登录）与交互登录限流记账，均为本机状态
 app/ecloud_engine/data/
 app/ecloud_engine/sessions.json
 

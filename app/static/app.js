@@ -18,6 +18,7 @@ let activeAccountViewTab = 'all'; // 'all' | 'ctyun' | 'ydpc' | 'ecloud'
 let currentAddPlatform = 'ctyun';  // 'ctyun' | 'ydpc' | 'ecloud'
 // 移动公众两段式登录：需要短信验证时后端返回 pendingId，这里保存中间态
 // （未声明时读取会抛 ReferenceError，故必须显式声明）
+const ECLOUD_DEFAULT_INTERVAL = 12 * 3600;
 let pendingEcloudLogin = null; // { pendingId, branch, mobile, name, user, password, keepaliveInterval }
 let authMode = "login";
 let cachedPointsDetails = [];
@@ -491,7 +492,7 @@ function buildIntervalOverviewText(acc) {
   const isYdpc = acc.platform === 'ydpc';
   const isEcloud = acc.platform === 'ecloud';
   const useMinutes = isYdpc || isEcloud;
-  const fallbackSec = isYdpc ? 600 : (isEcloud ? 300 : 30);
+  const fallbackSec = isYdpc ? 600 : (isEcloud ? ECLOUD_DEFAULT_INTERVAL : 30);
   const defaultIntervalSec = parseInt(acc.keepaliveInterval || acc.pulseIntervalSeconds) || fallbackSec;
   const items = isYdpc ? (acc.vms || []) : (acc.desktops || []);
 
@@ -685,7 +686,7 @@ function ecloudViewTone(view) {
 
 // 【2026-09-24 用户要求】原「L1 账号态徽章」与「分层保活总览条」（L1/L2/L3 三行）
 // 已从卡片移除 —— 卡片刻意只保留"账号下云电脑 + 逐台动作/保活状态"，
-// 分层结论改由**日志流**承载（见 app/ecloud/ecloud_client.js 的 _logLayerSummary：
+// 分层结论改由**日志流**承载（见 internal/ecloud/client.go 的 _logLayerSummary：
 // L1 账号态 / L2 桌面登记的状态会在每轮巡检后写入 source='ECLOUD' 的日志）。
 // 诚实性红线不变：L1/L2 只是 HTTP 层探针，探针成功 ≠ 云电脑不会被关机。
 
@@ -720,7 +721,7 @@ function buildEcloudDesktopMonitorHtml(acc) {
     const toneColor = ECLOUD_TONE_COLORS[tone] || '#64748b';
     const dot = ECLOUD_TONE_DOTS[tone] || '⚪';
 
-    const intervalSec = parseInt(view.intervalSec) || 300;
+    const intervalSec = parseInt(view.intervalSec) || ECLOUD_DEFAULT_INTERVAL;
     const intervalText = intervalSec >= 60 ? `${Math.round(intervalSec / 60)} 分钟` : `${intervalSec} 秒`;
 
     // 距下次巡检倒计时：仅"本机启用 + 已有保活记录"才是有效语义，否则不显示假倒计时
@@ -818,8 +819,6 @@ function buildAccountCardElement(acc, slotIndex) {
       }
     }
 
-    // 【2026-09-24 用户要求】原「侧车 ready / 引擎离线」小徽章已从卡片移除。
-    // 侧车进程状态改为落日志流（ecloud_client.js 的 engine.on('exit') 会写错误日志）。
     // 【2026-09-24 用户要求·第三轮】账号级状态徽章（保活在线 / 部分降级 / 待短信验证 / 离线待机）
     // 亦已随「保活在线 logo」一并删除 —— 在线口径改由日志流承载，卡片不再重复声明。
 
@@ -952,9 +951,6 @@ function buildAccountCardElement(acc, slotIndex) {
             ${buildEcloudDesktopMonitorHtml(acc)}
           </div>
           <div id="acc-active-info-${acc.id}" style="font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">账号汇总: <b style="color: #0f172a;">${escapeHtml(m.lastHeartbeatResult || '保活巡检待命')}</b> · 周期: <b>${buildIntervalOverviewText(acc)}</b></div>
-          <!-- 【2026-09-24 用户要求】原卡片底部的免责说明框已删除（卡片只留逐台状态）。
-               口径前移到日志流：ecloud_client.js 的 _logLayerSummary() 每轮都会附带
-               「说明: L1/L2 是 HTTP 层探针，成功不代表云电脑不会被关机」。 -->
         </div>
       </details>
 
@@ -1035,7 +1031,7 @@ function buildAccountCardElement(acc, slotIndex) {
     //      + readyStatus 轮询；与保活的 CEM 控制面同一套已获批端点与材料）；
     //   ② SCG 不走 CAG 握手（它没有 cagIp）⇒ 控制面保活对 SCG 只剩 SOHO 心跳。
     // 判据只用后端 refreshVms 已持久化的 vm.vendor / vm.vendorName，前端**不自行嗅探**
-    // （猜测过的代价见 app/ydpc/product_route.js 的注释：真 SCG 机被硬判成 ZTE 盲拨）。
+    // （猜测过的代价见 internal/ydpc/product_route.go 的注释：真 SCG 机被硬判成 ZTE 盲拨）。
     // 混挂多底座时一律降级为中性文案 —— 宁可少说，不可说错。
     const _ydpcVendors = Array.from(new Set(
       vms.map(v => String((v && v.vendor) || '').toUpperCase()).filter(Boolean)
@@ -1132,7 +1128,7 @@ function buildAccountCardElement(acc, slotIndex) {
                       </select>
                       <!-- 【2026-09-23 新增】单机自动开机守护开关：与账号级 features.autoBoot 构成双重把关 -->
                       <!-- 【2026-09-26 恢复】SCG（深信服）底座开机已真机打通（CEM 通道：getConnectInfo 触发开机
-                           + readyStatus 轮询，见 app/ydpc/scg_keepalive.js 的 cemBootVm），守护/开机控件恢复渲染。 -->
+                           + readyStatus 轮询，见 internal/ydpc/scg_keepalive.go 的 cemBootVm），守护/开机控件恢复渲染。 -->
                       <button type="button" class="pill-toggle-btn ${(vm.autoBootEnabled !== undefined ? vm.autoBootEnabled !== false : _isScgVm(vm)) ? 'pill-on-keepalive' : 'pill-off-keepalive'}" id="pill-autoboot-${acc.id}-${usid}" onclick="toggleVmFeature('${acc.id}', '${usid}', 'autoBootEnabled', ${!(vm.autoBootEnabled !== undefined ? vm.autoBootEnabled !== false : _isScgVm(vm))})" title="单台云电脑独立自动开机守护（需账号级开关同时开启；SCG 机默认开、走 CEM 通道，ZTE 机默认关、走 CAG 通道）">🛡️守护: ${(vm.autoBootEnabled !== undefined ? vm.autoBootEnabled !== false : _isScgVm(vm)) ? '开' : '关'}</button>
                       ${!isRunning ? `<button type="button" class="pill-toggle-btn pill-action-boot" id="pill-boot-${acc.id}-${usid}" onclick="bootYdpcVm('${acc.id}', '${usid}', '${escapeHtml(vm.vmName || '')}')" title="${_isScgVm(vm) ? '通过 CEM 官方通道拉起这台云电脑（深信服底座 · 已真机验证）' : '通过 CAG 官方通道拉起这台云电脑'}">🖥️开机</button>` : ''}
                     </div>
@@ -1203,10 +1199,10 @@ function buildAccountCardElement(acc, slotIndex) {
         </summary>
         <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px;">
           <!-- 【2026-09-23 修订】「🛡️ 自动开机守护」开关已恢复。
-               ZTE 底座开机走 CAG HTTPS 干净通道（app/ydpc/cag_boot.js）：账号自有 firm-auth 凭据、
+               ZTE 底座开机走 CAG HTTPS 干净通道（internal/ydpc/cag_boot.go）：账号自有 firm-auth 凭据、
                RSA 公钥动态获取、保留 TLS 证书校验，全程走官方通道、不伪造客户端身份。
                【2026-09-26 恢复】SCG（深信服）底座开机已真机打通，走 CEM 官方通道
-               （app/ydpc/scg_keepalive.js 的 cemBootVm）：OAuth → getConnectInfo 触发开机 →
+               （internal/ydpc/scg_keepalive.go 的 cemBootVm）：OAuth → getConnectInfo 触发开机 →
                getVmReadyStatus 轮询至就绪。两端共用同一套账号自有凭据与已获批 CEM 材料。
                默认开启（2026-09-28 用户拍板），不需要可显式关闭。 -->
           <div class="feature-row">
@@ -1265,7 +1261,7 @@ function buildAccountCardElement(acc, slotIndex) {
   // ====================================================
   let sessionBadge = '';
   if (acc.sessionExpired) {
-    sessionBadge = `<span class="badge badge-danger" style="cursor:pointer;" onclick="editAccount('${acc.id}')">${!acc.password ? '⚠️ 待扫码授权' : '⚠️ 会话失效'}</span>`;
+    sessionBadge = `<span class="badge badge-danger" style="cursor:pointer;" onclick="editAccount('${acc.id}')">${!acc.hasPassword ? '⚠️ 待扫码授权' : '⚠️ 会话失效'}</span>`;
   }
 
   const boundBadgeHtml = acc.bound
@@ -1511,8 +1507,8 @@ function buildAccountCardElement(acc, slotIndex) {
     <div class="card-actions">
       ${acc.sessionExpired ? `
         <button class="btn btn-danger btn-launch-full" onclick="editAccount('${acc.id}')" style="margin-bottom:6px;">
-          <span>${!acc.password ? '📱 重新扫码授权' : '🔑 重新验证登录'}</span>
-          <span class="btn-subtext">${!acc.password ? '手机 App 扫码一键恢复 ➔' : '输验证码恢复 ➔'}</span>
+          <span>${!acc.hasPassword ? '📱 重新扫码授权' : '🔑 重新验证登录'}</span>
+          <span class="btn-subtext">${!acc.hasPassword ? '手机 App 扫码一键恢复 ➔' : '输验证码恢复 ➔'}</span>
         </button>
       ` : ''}
       <div class="card-action-tools">
@@ -2430,7 +2426,7 @@ function openAddAccountModal() {
   const ecCode = document.getElementById("ecloud-sms-code");
   if (ecCode) ecCode.value = "";
   const ecInterval = document.getElementById("ecloud-interval");
-  if (ecInterval) ecInterval.value = "300";
+  if (ecInterval) ecInterval.value = String(ECLOUD_DEFAULT_INTERVAL);
   resetEcloudSmsGroup();
 
   const platformTabs = document.getElementById("platform-tabs-container");
@@ -2540,7 +2536,7 @@ async function saveYdpcAccount() {
   const verificationCode = document.getElementById("ydpc-captcha-code") ? document.getElementById("ydpc-captcha-code").value.trim() : "";
   const randomCode = document.getElementById("ydpc-random-code") ? document.getElementById("ydpc-random-code").value.trim() : "";
 
-  if (!user || !password) {
+  if (!user || (!accId && !password)) {
     showToast("请输入移动爱家手机号和密码", "error");
     return;
   }
@@ -2696,14 +2692,14 @@ async function saveEcloudAccount() {
   const name = document.getElementById("ecloud-name") ? document.getElementById("ecloud-name").value.trim() : "";
   const user = document.getElementById("ecloud-user") ? document.getElementById("ecloud-user").value.trim() : "";
   const password = document.getElementById("ecloud-password") ? document.getElementById("ecloud-password").value.trim() : "";
-  const keepaliveInterval = document.getElementById("ecloud-interval") ? (parseInt(document.getElementById("ecloud-interval").value) || 300) : 300;
+  const keepaliveInterval = parseInt(document.getElementById("ecloud-interval").value) || ECLOUD_DEFAULT_INTERVAL;
 
   // 已进入第二段（等验证码）时，本按钮等同于「提交验证」
   if (!accId && pendingEcloudLogin) {
     return submitEcloudSmsCode();
   }
 
-  if (!user || !password) {
+  if (!user || (!accId && !password)) {
     showToast("请输入移动公众账号与密码", "error");
     return;
   }
@@ -2732,7 +2728,7 @@ async function saveEcloudAccount() {
   }
 
   // 新增模式 · 第一段
-  showToast("正在通过移动公众协议侧车验证账号...", "info");
+  showToast("正在验证移动公众账号...", "info");
   const saveBtn = document.getElementById("btn-save-account-ecloud");
   if (saveBtn) { saveBtn.disabled = true; saveBtn.innerText = "验证中..."; }
   try {
@@ -2888,9 +2884,10 @@ function editAccount(accId) {
     if (ecUserEl) ecUserEl.value = acc.user || "";
     if (ecPwdEl) ecPwdEl.value = acc.password || "";
     if (ecIntEl) {
-      const want = String(acc.keepaliveInterval || 300);
+      const want = String(acc.keepaliveInterval || ECLOUD_DEFAULT_INTERVAL);
       const exists = Array.prototype.some.call(ecIntEl.options, o => o.value === want);
-      ecIntEl.value = exists ? want : "300";
+      if (!exists) ecIntEl.add(new Option(want + " 秒", want));
+      ecIntEl.value = want;
     }
     // 编辑态不进入两段式登录（重置短信区，避免误提交上一轮的 pendingId）
     pendingEcloudLogin = null;
@@ -2918,7 +2915,7 @@ function editAccount(accId) {
     openModal("account-modal");
     switchAddAccountPlatform('ydpc');
   } else {
-    const isQrAccount = !acc.password;
+    const isQrAccount = !acc.hasPassword;
     if (isQrAccount) {
       document.getElementById("modal-account-title").innerText = acc.sessionExpired 
         ? `📱 重新扫码授权天翼云账号 [${acc.name || acc.user}]` 
@@ -2950,8 +2947,8 @@ function editAccount(accId) {
 }
 
 // 【2026-09-23 修订】移动云单机开机入口。
-// 路径：本函数 → /api/accounts/:id/power/poweron → server.js → ydpc_client.bootVmViaCag()
-//       → app/ydpc/cag_boot.js（CAG HTTPS 干净通道）
+// 路径：本函数 → /api/accounts/:id/power/poweron → handlers_accounts.go → BootVmViaCag()
+//       → internal/ydpc/cag_boot.go（CAG HTTPS 干净通道）
 // 注：上一版曾误以为"电源管理弹窗已足以覆盖移动云"，但移动云卡片当时并未渲染
 //     ⚡ 电源管理 按钮（该按钮只在 天翼云 分支），导致开机入口在 UI 上缺失。
 //     现于每台云主机行内直接提供 🖥️开机 按钮，与 per-VM 保活开关同一排。
@@ -3120,7 +3117,7 @@ async function saveAccount() {
   const challengeId = document.getElementById("acc-challenge-id").value.trim();
   const challengeCode = document.getElementById("acc-challenge-code").value.trim();
 
-  if (!user || !password) {
+  if (!user || (!accId && !password)) {
     showToast("手机号/账号与密码不能为空", "error");
     return;
   }
@@ -4241,7 +4238,7 @@ function shouldDisplayLogItem(item) {
   // 2. 业务事件维度过滤 (心跳/长连保活 vs 业务任务)
   //    【2026-09-23】CAGRAW（数据面保活）与 MQTT（官方长连链路）同属心跳保活类，
   //    此前漏配导致它们被误归入「任务」分类。
-  //    【2026-09-24】ECLOUD（移动公众协议侧车）同属保活类；日志源独立于 SOHO/CAG，互不混流。
+  //    【2026-09-24】ECLOUD（移动公众）同属保活类；日志源独立于 SOHO/CAG，互不混流。
   const isHeartbeat = item.source === 'Heartbeat' || item.source === 'CAG' || item.source === 'CAGRAW'
     || item.source === 'KeepAlive' || item.source === 'SOHO' || item.source === 'MQTT'
     || item.source === 'ECLOUD';

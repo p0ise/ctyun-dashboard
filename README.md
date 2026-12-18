@@ -6,7 +6,7 @@
 > ✨ **v2.2.1 稳定性与链路加固**：彻底解决天翼云每日打卡 40050 报错 (Issue #17) + 移动云 MQTT 官方报文适配与标准 8883 端口纠偏 + 双栈 IPv4 优先选路 + 前端多机周期精准联动 + 存储灾备双备份与钉钉加签支持。
 > ✨ **v2.2 重大更新**：单账号多主机精细化独立纳管（Per-VM 独立保活/任务/开机守护）+ 高精度单机独立时间戳时间轮调度（Per-Device Timestamp Wheel）+ 状态层叠动态联动与当日轮次统计。
 > ✨ **v2.1 全量融合**：全量融合中国移动云电脑（SOHO REST 签名加密 + ZTEC CAG TCP 三阶段握手），双云同台统一管理与统一配额。
-> 📌 **依赖说明**：天翼云与移动爱家保活为零 Python 依赖的纯原生 Node.js 实现；移动公众协议侧车需 Python 3（Docker 镜像已内置 python3 + requests + pycryptodome，本机直跑需自备 Python 3.12），其签名常量已内置公开值、开箱即用（见部署指南 §3）。
+> 📌 三个平台均使用 Go 标准库实现。编译需要 Go 1.25 或更高版本，Web 面板和协议资源随可执行文件一起分发。
 
 ---
 ![控制台总览](https://github.com/user-attachments/assets/1cea9bcb-b06c-4845-8940-74565a3aa88c)
@@ -14,9 +14,10 @@
 
 ## 🌟 核心功能与技术特性
 
-### 1. ☁️ 天翼云 / 移动云 双平台全量融合
+### 1. ☁️ 天翼云 / 移动爱家 / 移动公众
 - **天翼云电脑（CtYun）**：WebSocket 长连接 + REDQ RSA-OAEP 挑战应答 + Type 118 身份信令 + Type 112 会话认领 + Type 7 心跳，全协议纯原生实现；
-- **移动云电脑（YDPc）**：SOHO REST API（HMAC-SHA256 签名 + RSA 分段加密）+ ZTEC CAG TCP 三阶段握手保活 + 官方 MQTT 3.1.1 over TLS 长连接，**以原生 Node.js 完整实现，零 Python 依赖**；
+- **移动爱家（ydpc）**：SOHO REST API（HMAC-SHA256 签名 + RSA 分段加密）+ ZTEC CAG TCP 三阶段握手保活 + 官方 MQTT 3.1.1 over TLS 长连接。
+- **移动公众（ecloud）** 使用 v3.8.5 协议，支持分层探测和 CMSSZTE Path B 短连接。
 - **主子账号体系**：移动云支持和家亲主账号与独立子账号，自动识别限时套餐（20 小时/月包）与永久时长，套餐耗尽智能熔断；
 - **双云统一配额**：多用户配额体系下，天翼云与移动云账号统一计入配额管理。
 
@@ -60,106 +61,30 @@
 
 ## 🚀 极速部署指南
 
-系统默认运行端口为：**`8571`**
+在仓库根目录执行以下命令。升级已有部署时，请先停止旧服务并备份整个 `data/` 目录，包含隐藏文件 `.master.key`。启动时保留原数据目录，服务会读取已有的配置、面板会话和按日保存的日志。
 
-### 方式一：Windows 一键快速启动（免 Docker）
-
-本项目自带智能启动批处理脚本 `start_dashboard.bat`，适合在 Windows 本地电脑 / 虚拟机中直接运行：
-
-1. **下载或克隆本项目**：
-   ```bash
-   git clone https://github.com/muyicn/ctyun-dashboard.git
-   cd ctyun-dashboard
-   ```
-2. **直接双击运行 `start_dashboard.bat`**：
-   - 脚本自动检测系统是否安装 Node.js（未安装会提示并引导至官网下载）；
-   - 首次运行自动补齐依赖（`npm install`）；
-   - 自动启动服务并输出控制台实时日志。
-3. **访问系统**：打开浏览器访问 **`http://127.0.0.1:8571`**。
-
----
-
-### 方式二：Docker / Docker Compose 部署（飞牛 / 绿联 / 群晖 NAS 推荐）
-
-#### 1. 使用 Docker CLI 一键运行：
-```bash
-# Docker Hub 镜像 (推荐国内 NAS 用户拉取)
-docker run -d \
-  --name ctyun-dashboard \
-  -p 8571:8571 \
-  -v $(pwd)/data:/app/data \
-  --restart unless-stopped \
-  learycn/ctyun-dashboard:latest
-```
-
-或使用 GitHub Packages (GHCR) 镜像：
-```bash
-docker run -d \
-  --name ctyun-dashboard \
-  -p 8571:8571 \
-  -v $(pwd)/data:/app/data \
-  --restart unless-stopped \
-  ghcr.io/muyicn/ctyun-dashboard:latest
-```
-
-#### 2. 使用 `docker-compose.yml` 部署：
-在任意目录下创建 `docker-compose.yml`：
-```yaml
-version: '3.8'
-
-services:
-  ctyun-dashboard:
-    image: learycn/ctyun-dashboard:latest # 或 ghcr.io/muyicn/ctyun-dashboard:latest
-    container_name: ctyun-dashboard
-    restart: unless-stopped
-    ports:
-      - "8571:8571"
-    environment:
-      - TZ=Asia/Shanghai
-      - PORT=8571
-      - CTYUN_DATA_DIR=/app/data
-    volumes:
-      - ./data:/app/data
-```
-运行启动命令：
-```bash
-docker compose up -d
-```
-
-#### 3. 📡 移动公众（公众版）：开箱即用，可选覆盖
-
-移动公众的签名常量（AccessKey / SecretKey / RSA 密钥对）是**官方公众线客户端内置的固定材料**（公开信息），镜像与仓库已内置（`app/ecloud_engine/public_credentials.json`），**默认无需任何额外配置即可添加与保活移动公众账号**。加载优先级：
-
-```
-环境变量  >  覆盖文件  >  内置公开常量
-```
-
-只有在下面两种情况才需要"覆盖"：
-- **平台轮换了这套 Key**，而你还不想升级镜像；
-- 你想显式指定自己的一份（多环境隔离 / 审计留痕）。
-
-覆盖方式（任选其一）：
-- Docker / Compose：把文件放到 compose 同级的 `data/` 目录（容器内即 `/app/data/ecloud_credentials.json`，与 `./data:/app/data` 挂载天然对齐）；或显式挂载 `-v $(pwd)/credentials.json:/app/data/ecloud_credentials.json:ro`；
-- 源码直跑：放到 `app/ecloud_engine/credentials.json`；
-- 或用环境变量注入：`ECLOUD_ACCESS_KEY` / `ECLOUD_SECRET_KEY` / `ECLOUD_RSA_PUBLIC_PEM` / `ECLOUD_RSA_PRIVATE_PEM`。
-
-字段形状见 `app/ecloud_engine/credentials.example.json`。这些常量**不含任何账号信息**——手机号、密码、会话 token 只存在本地 `data/` 目录，从不随仓库或镜像分发。
-
----
-
-### 方式三：从源码直接构建运行
+### Docker Compose
 
 ```bash
-git clone https://github.com/muyicn/ctyun-dashboard.git
-cd ctyun-dashboard
-
-# 使用 Docker Compose 本地构建
 docker compose up -d --build
-
-# 或者使用 Node.js 直接运行 (Node.js >= 18)
-npm install --omit=dev
-node server.js
 ```
+
+`docker-compose.yml` 将 `./data` 挂载到容器内的 `/app/data`，默认端口为 8571。
+
+### 本机编译运行
+
+```bash
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ctyun-dashboard ./cmd/ctyun-dashboard
+PORT=8571 CTYUN_DATA_DIR=./data ./ctyun-dashboard
+```
+
+在相同的 `PORT` 环境下执行 `./ctyun-dashboard -healthcheck` 可检查本机服务。Windows 用户可运行 `start_dashboard.bat`。脚本在缺少 `ctyun-dashboard.exe` 时自动编译，更新源码后请重新构建。
+
+### 移动公众配置
+
+新账号默认每 12 小时短连一次，已配置的周期继续生效。v3.8.5 默认使用新版请求路径和签名参数。设置 `ECLOUD_LEGACY_SIGN=1` 可启用旧版 HMAC 签名。
+
+协议常量已内嵌。需要覆盖时，可通过 `ECLOUD_CRED_FILE` 指定文件，或在 Compose 部署中放置 `./data/ecloud_credentials.json`。格式见 `app/ecloud_engine/credentials.example.json`。单项环境变量优先于文件配置。
 
 ---
 
@@ -174,26 +99,13 @@ node server.js
 
 ## 📁 项目结构
 
-```
-ctyun-dashboard/
-├── server.js                 # 核心 HTTP/SSE 服务、双云驱动整合、API 路由
-├── app/
-│   ├── auth_manager.js       # 多用户会话、密码哈希、个人通知偏好
-│   ├── ctyun_encryption.js   # 天翼云 REDQ RSA-OAEP 加解密核心
-│   ├── ydpc/                 # 移动云电脑原生驱动 (零 Python 依赖)
-│   │   ├── soho_client.js    #   SOHO REST 签名/加密/登录/心跳、官方关机/重启
-│   │   ├── cag_client.js     #   ZTEC CAG TCP 三阶段握手
-│   │   ├── mqtt_client.js    #   官方 MQTT 3.1.1 over TLS 长连接
-│   │   └── ydpc_client.js    #   保活守护看门狗与生命周期管理
-│   ├── tasks/                # 官方任务自动化 (签到/AI对话/挂机/兑换/调度)
-│   └── static/               # 前端控制台 (原生 HTML/CSS/JS，无构建步骤)
-├── data/                     # 运行时数据目录 (配置加密落盘，建议挂载持久化)
-├── Dockerfile
-└── docker-compose.yml
-```
+- `cmd/ctyun-dashboard` 和 `assets.go` 提供服务入口、健康检查和内嵌资源。
+- `internal/ctyun`、`internal/ydpc`、`internal/ecloud` 分别实现三平台协议。
+- `internal/web` 和 `internal/tasks` 负责面板 API、SSE、反向代理及任务调度。
+- `internal/config`、`internal/auth`、`internal/logstore`、`internal/notify` 负责数据持久化、鉴权、日志和通知。
+- `app/static` 存放前端资源，`app/ecloud_engine` 存放协议资源和许可证。
 
 ---
-
 
 ## 🔒 安全规范
 

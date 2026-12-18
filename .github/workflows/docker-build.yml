@@ -19,28 +19,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 质量闸门：语法检查 + 结构性回归测试。任一失败即终止，绝不构建/推送坏镜像。
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-go@v5
         with:
-          node-version: '20'
+          go-version-file: go.mod
+          cache: false
 
-      # 移动公众协议侧车的运行时依赖：回归测试里有一批**真实拉起侧车**的断言，
-      # 缺了这些包（曾经的 ModuleNotFoundError: No module named 'Crypto'）会让侧车级
-      # 断言退化成"只验证未就绪"，闸门形同虚设 —— 与 Dockerfile 保持一致装齐。
-      - name: Set up Python (sidecar runtime)
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install sidecar dependencies
-        run: pip install -r app/ecloud_engine/requirements.txt
-
-      - name: Syntax check (node --check)
-        run: node tests/syntax_check.js
-
-      - name: Regression invariants
-        run: node tests/regression.test.js
+      - name: Check Go code and regression tests
+        run: |
+          go vet ./...
+          go test -race ./...
 
       - name: Set up QEMU (for multi-arch)
         uses: docker/setup-qemu-action@v3
@@ -56,27 +43,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # 2. 登录 Docker Hub (明确绑定账号 learycn，支持 LEARYCN / DOCKERHUB_TOKEN 等 Secret)
+      # 2. 登录 Docker Hub (支持 LEARYCN / DOCKERHUB_TOKEN 等 Secret)
       - name: Log in to Docker Hub
         id: dockerhub-login
         continue-on-error: true
         env:
-          DOCKER_USER: ${{ secrets.DOCKERHUB_USERNAME || 'learycn' }}
+          DOCKER_USER: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKER_PASS: ${{ secrets.LEARYCN || secrets.DOCKERHUB_TOKEN || secrets.DOCKER_PASSWORD }}
-        if: env.DOCKER_PASS != ''
+        if: env.DOCKER_USER != '' && env.DOCKER_PASS != ''
         uses: docker/login-action@v3
         with:
           username: ${{ env.DOCKER_USER }}
           password: ${{ env.DOCKER_PASS }}
 
-      # 3. 动态配置镜像目标列表 (推送至 learycn/ctyun-dashboard 与 ghcr.io/muyicn/ctyun-dashboard)
+      # 3. 动态配置镜像目标列表
       - name: Determine Docker images
         id: image-targets
         run: |
           IMAGES="ghcr.io/${{ github.repository }}"
           if [ "${{ steps.dockerhub-login.outcome }}" = "success" ]; then
             IMAGES="${IMAGES}
-          learycn/ctyun-dashboard"
+          ${{ secrets.DOCKERHUB_USERNAME }}/ctyun-dashboard"
           fi
           echo "images<<EOF" >> $GITHUB_OUTPUT
           echo "$IMAGES" >> $GITHUB_OUTPUT
