@@ -34,6 +34,7 @@ func (s *Server) dispatchAuthAndSystem(w http.ResponseWriter, r *http.Request) b
 		_, tok := s.sessionFromReq(r, false)
 		if tok != "" {
 			s.Auth.DestroySession(tok)
+			s.cancelRemotes(func(remote *remoteConnection) bool { return remote.token == tok })
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"success": true, "message": "已退出登录"})
 		return true
@@ -152,6 +153,7 @@ func (s *Server) dispatchAuthAndSystem(w http.ResponseWriter, r *http.Request) b
 		uid := parts[0]
 		if m == http.MethodDelete && len(parts) == 1 {
 			if s.Auth.DeleteUser(uid) {
+				s.cancelRemotes(func(remote *remoteConnection) bool { return remote.userID == uid })
 				writeJSON(w, http.StatusOK, map[string]any{"success": true})
 			} else {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无法删除管理员或用户不存在"})

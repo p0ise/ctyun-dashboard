@@ -147,6 +147,14 @@ func (s *Server) dispatchAccountsAndPlatforms(w http.ResponseWriter, r *http.Req
 		return true
 	}
 
+	if m == http.MethodGet && strings.HasPrefix(p, "/api/ecloud/") {
+		parts := strings.Split(strings.TrimPrefix(p, "/api/ecloud/"), "/")
+		if len(parts) == 3 && parts[0] != "" && parts[1] == "remote" && parts[2] == "ws" {
+			s.handleEcloudRemoteWS(w, r, parts[0])
+			return true
+		}
+	}
+
 	// /api/ydpc/:accId/...
 	if strings.HasPrefix(p, "/api/ydpc/") {
 		return s.dispatchYdpcAccountRoutes(w, r)
@@ -968,8 +976,8 @@ func (s *Server) dispatchAccountByID(w http.ResponseWriter, r *http.Request) boo
 
 	// DELETE /api/accounts/:accId
 	if len(parts) == 1 && m == http.MethodDelete {
-		s.StopAndDeleteClient(accID)
 		s.Cfg.RemoveAccount(accID)
+		s.StopAndDeleteClient(accID)
 		writeJSON(w, http.StatusOK, map[string]any{"success": true})
 		return true
 	}

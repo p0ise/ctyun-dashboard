@@ -48,6 +48,7 @@ type Server struct {
 	ecloudClients map[string]*ecloud.Client
 
 	pendingEcloud map[string]*pendingEcloudLogin
+	remotes       map[*remoteConnection]struct{}
 
 	proxyMu       sync.Mutex
 	pcHTMLCache   string
@@ -73,6 +74,7 @@ func NewServer(cfg *config.Manager, authMgr *auth.Manager, logs *logstore.Store,
 		ydpcClients:   make(map[string]*ydpc.Client),
 		ecloudClients: make(map[string]*ecloud.Client),
 		pendingEcloud: make(map[string]*pendingEcloudLogin),
+		remotes:       make(map[*remoteConnection]struct{}),
 		staticCache:   make(map[string]cachedAsset),
 	}
 
@@ -201,6 +203,11 @@ func (s *Server) StopAndDeleteClient(id string) {
 	delete(s.ctyunClients, id)
 	delete(s.ydpcClients, id)
 	delete(s.ecloudClients, id)
+	for remote := range s.remotes {
+		if remote.accountID == id {
+			remote.cancel()
+		}
+	}
 	s.mu.Unlock()
 
 	if ct != nil {
@@ -249,6 +256,12 @@ func (s *Server) restartKeepAlive() {
 }
 
 func (s *Server) Shutdown() {
+	s.mu.Lock()
+	for remote := range s.remotes {
+		remote.cancel()
+	}
+	s.remotes = nil
+	s.mu.Unlock()
 	s.Scheduler.Stop()
 	s.stopKeepAlive()
 }

@@ -180,9 +180,12 @@ type ClientMetrics struct {
 
 // Client is the pure-Go per-account China Mobile Public Cloud Desktop worker.
 type Client struct {
-	mu      sync.Mutex
-	Account map[string]any
-	deps    Deps
+	// Login, restore and renewal share one session across the worker and browser tabs.
+	// Never acquire sessionMu while holding mu or deps.State.
+	sessionMu sync.Mutex
+	mu        sync.Mutex
+	Account   map[string]any
+	deps      Deps
 
 	httpCli           *HTTPClient
 	tcp               *TCPHeartbeat
@@ -374,23 +377,19 @@ func (c *Client) getOrCreateTCP() *TCPHeartbeat {
 	if !TCPHeartbeatEnabled() {
 		return nil
 	}
-	c.mu.Lock()
-	if c.accessTicket == "" {
-		c.mu.Unlock()
+	c.sessionMu.Lock()
+	accessTicket := c.accessTicket
+	c.sessionMu.Unlock()
+	if accessTicket == "" {
 		return nil
 	}
-	accessTicket := c.accessTicket
-	c.mu.Unlock()
 	uid := c.EnsureDeviceUID()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.accessTicket == "" {
-		return nil
-	}
 	if c.tcp == nil {
 		c.tcp = NewTCPHeartbeat(accessTicket, uid, "", 0)
 	} else {
-		c.tcp.UpdateCredentials(c.accessTicket, uid)
+		c.tcp.UpdateCredentials(accessTicket, uid)
 	}
 	return c.tcp
 }
@@ -429,6 +428,8 @@ func (c *Client) ensureDeviceRecorded() {
 }
 
 func (c *Client) EnsureSession() error {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
 	if c.sessionReady && c.httpCli != nil && c.httpCli.AccessToken() != "" {
 		return nil
 	}
@@ -515,6 +516,8 @@ func (c *Client) applyLoginOutcome(out LoginOutcome, source string) error {
 
 // LoginInteractive handles interactive UI login (initial password or SMS verification).
 func (c *Client) LoginInteractive(branch, code, mobile string, isTemporary bool) map[string]any {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
 	if _, err := LoadCredentials(); err != nil {
 		return map[string]any{"status": LoginStatusFailed, "error": err.Error()}
 	}
@@ -586,6 +589,8 @@ func (c *Client) LoginInteractive(branch, code, mobile string, isTemporary bool)
 }
 
 func (c *Client) LoginSendSMS(branch, mobile string) (map[string]any, error) {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
 	if _, err := LoadCredentials(); err != nil {
 		return nil, err
 	}
@@ -615,6 +620,8 @@ func (c *Client) LoginSendSMS(branch, mobile string) (map[string]any, error) {
 }
 
 func (c *Client) reloginQuiet() (relogged bool, skipped string, nextInSec int, needInteractive bool, status string, errMsg string) {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
 	cooldown := ReloginCooldown
 	if v := strings.TrimSpace(os.Getenv("ECLOUD_RELOGIN_COOLDOWN_SEC")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 60 {
@@ -947,7 +954,10 @@ func (c *Client) KeepaliveL2(desktop map[string]any, isRetry bool) map[string]an
 	comp, _ := desktop["companyCode"].(string)
 	origin, _ := desktop["originCompanyCode"].(string)
 
+	c.sessionMu.Lock()
 	c.ensureDeviceRecorded()
+	ticket, clientUID, serverUID := c.accessTicket, c.clientLoginUID, c.serverLoginUID
+	c.sessionMu.Unlock()
 
 	// Fresh sessionId per 24h check-in
 	sessionID := newUUIDv4()
@@ -955,7 +965,7 @@ func (c *Client) KeepaliveL2(desktop map[string]any, isRetry bool) map[string]an
 	if strings.Contains(strings.ToUpper(origin), "ZTE") {
 		sdkVer = SDKVersionZTE
 	}
-	ds := NewDesktopSession(c.ensureHTTP(), iid, mid, mname, c.accessTicket, c.clientLoginUID, c.serverLoginUID, sessionID, comp, sdkVer)
+	ds := NewDesktopSession(c.ensureHTTP(), iid, mid, mname, ticket, clientUID, serverUID, sessionID, comp, sdkVer)
 	ctrlOK := ds.CheckinOnce(-1)
 
 	// CMSSZTE Path B short-lived display-plane check-in

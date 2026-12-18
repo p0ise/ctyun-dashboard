@@ -891,6 +891,7 @@ function buildAccountCardElement(acc, slotIndex) {
                            常驻可点（能力可见）；平台认为机器在运行时点击会得到平台原话的如实拒绝
                            （"当前状态为已开机，不允许进行如下操作:开机"），不会产生任何副作用。 -->
                       <button type="button" class="pill-toggle-btn pill-action-boot" id="pill-boot-${acc.id}-${escapeHtml(iid)}" onclick="bootEcloudDesktop('${acc.id}', '${escapeHtml(iid)}', '${escapeHtml(d.machineName || '')}')" title="${escapeHtml((view && view.powerOnHint) ? `平台开机操作提示：${view.powerOnHint}` : '通过平台官方 operate 通道开机（真机验证可受理；受理后约数十秒进入运行中）')}">🖥️ 开机</button>
+                      <button type="button" class="pill-toggle-btn pill-action-boot" data-account="${escapeHtml(acc.id)}" data-instance="${escapeHtml(iid)}" data-name="${escapeHtml(d.machineName || '')}" onclick="openEcloudRemoteDesktop(this.dataset.account, this.dataset.instance, this.dataset.name)" title="连接移动公众 CMSSZTE 云电脑">📺 远程桌面</button>
                     </div>
                   </div>
                 </div>
@@ -4674,6 +4675,7 @@ async function submitAuth() {
 }
 
 function logoutUser() {
+  window.closeEcloudRemoteDesktop?.();
   // 【2026-09-28】退出必须**显式吊销服务端会话**：免登录会话已落盘，
   // 只清浏览器存储的话，容器重启后旧 token 依然有效（等于"退不掉"）。
   const token = currentAuthToken || localStorage.getItem("ctyun_auth_token") || sessionStorage.getItem("ctyun_auth_token") || "";
