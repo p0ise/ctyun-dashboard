@@ -55,6 +55,10 @@ type Desktop struct {
 	PowerOnEnable     *bool          `json:"powerOnEnable,omitempty"`
 	PowerOnHint       string         `json:"powerOnHint,omitempty"`
 	CustomLoginParams any            `json:"-"`
+	CustomParams      any            `json:"-"`
+	ADUser            string         `json:"-"`
+	ADPassword        string         `json:"-"`
+	ADDomain          string         `json:"-"`
 	OperateMap        map[string]any `json:"-"`
 }
 
@@ -91,6 +95,9 @@ func GetDesktopList(httpCli *HTTPClient) ([]Desktop, error) {
 		if clp == nil {
 			clp = m["custom_login_params"]
 		}
+		adUser, _ := m["adUser"].(string)
+		adPassword, _ := m["adPassword"].(string)
+		adDomain, _ := m["adDomain"].(string)
 		opMap, _ := m["machineOperateMap"].(map[string]any)
 		d := Desktop{
 			InstanceID:        iid,
@@ -100,6 +107,10 @@ func GetDesktopList(httpCli *HTTPClient) ([]Desktop, error) {
 			CompanyCode:       comp,
 			ResourcePoolUID:   pool,
 			CustomLoginParams: clp,
+			CustomParams:      m["customParams"],
+			ADUser:            adUser,
+			ADPassword:        adPassword,
+			ADDomain:          adDomain,
 			OperateMap:        opMap,
 		}
 		if opMap != nil {

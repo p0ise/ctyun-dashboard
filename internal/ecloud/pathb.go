@@ -572,13 +572,18 @@ func ParseConnectPlain(text string) map[string]string {
 	for i := 0; i < len(parts); {
 		t := parts[i]
 		if strings.HasPrefix(t, "--") {
-			k := t[2:]
-			if i+1 < len(parts) && !strings.HasPrefix(parts[i+1], "-") {
-				flags[k] = parts[i+1]
-				i += 2
-			} else {
-				flags[k] = "true"
+			if k, v, ok := strings.Cut(t[2:], "="); ok {
+				flags[k] = v
 				i++
+			} else {
+				k := t[2:]
+				if i+1 < len(parts) && !strings.HasPrefix(parts[i+1], "-") {
+					flags[k] = parts[i+1]
+					i += 2
+				} else {
+					flags[k] = "true"
+					i++
+				}
 			}
 		} else if strings.HasPrefix(t, "-") && len(t) == 2 {
 			k := t[1:]
@@ -664,22 +669,20 @@ func buildPacketsFromTemplates(hv6, vmid, k string, port, sport uint32) (*pathBP
 		return nil, errors.New("invalid template or vmid length")
 	}
 	binary.LittleEndian.PutUint32(t220[0:4], port)
-	copy(t220[4:20], ip16)
+	if ip4 := ip.To4(); ip4 != nil {
+		copy(t220[4:8], ip4)
+		for i := 8; i < 20; i++ {
+			t220[i] = 0
+		}
+	} else {
+		copy(t220[4:20], ip16)
+	}
 	copy(t220[20:56], []byte(vmid))
 	copy(t220[56:60], []byte{0, 0, 0, 0})
 	binary.LittleEndian.PutUint32(t116[8:12], sport)
 
-	if len(b108) >= 6 {
-		binary.LittleEndian.PutUint16(b108[4:6], uint16(sport&0xFFFF))
-	}
-	if len(b108) >= 28 {
-		copy(b108[12:28], ip16)
-	}
-	for off := 0; off+4 <= len(b108); off++ {
-		if binary.LittleEndian.Uint32(b108[off:off+4]) == 60063 {
-			binary.LittleEndian.PutUint32(b108[off:off+4], sport)
-		}
-	}
+	// Build exact 108B 0x1A ADD_LINK supporting both IPv4 ([8..11] host-order) and IPv6 ([12..27])
+	b108 = BuildCagAddLink(CagLinkMain, SpiceChannelMain, ip, uint16(sport&0xFFFF))
 
 	loc := reKVMIDSlot.FindIndex(b163)
 	if loc == nil {
@@ -850,24 +853,18 @@ func PathBConnectOnce(host string, cagPort int, plainText string, heartListen ti
 		vmid = flags["vm-id"]
 	}
 	port := uint32(5100)
-	if s := flags["p"]; s != "" {
-		if n, err := strconv.Atoi(s); err == nil && n > 0 {
-			port = uint32(n)
-		}
-	} else if s := flags["pv6"]; s != "" {
+	if s := firstNonEmpty(flags["proxy-port"], flags["p"], flags["pv6"]); s != "" {
 		if n, err := strconv.Atoi(s); err == nil && n > 0 {
 			port = uint32(n)
 		}
 	}
 	sport := uint32(60063)
-	if s := flags["proxy-sport"]; s != "" {
+	if s := firstNonEmpty(flags["proxy-sport"], flags["sport"], flags["s"], flags["tls-port"]); s != "" {
 		if n, err := strconv.Atoi(s); err == nil && n > 0 {
 			sport = uint32(n)
 		}
-	} else if s := flags["sport"]; s != "" {
-		if n, err := strconv.Atoi(s); err == nil && n > 0 {
-			sport = uint32(n)
-		}
+	} else if port != 5100 {
+		sport = port
 	}
 	if hv6 == "" || k == "" || vmid == "" {
 		res.Error = "missing_hv6_k_vmid"
@@ -922,10 +919,14 @@ func PathBConnectOnce(host string, cagPort int, plainText string, heartListen ti
 	_ = readDrainTimeout(rawConn, 400*time.Millisecond, 1<<16)
 
 	_ = rawConn.SetDeadline(time.Time{})
-	tlsConn = tls.Client(rawConn, &tls.Config{
+	tlsCfg := &tls.Config{
 		InsecureSkipVerify: true, // CAG uses self-signed/internal cert
-		ServerName:         host,
-	})
+		MinVersion:         tls.VersionTLS12,
+	}
+	if net.ParseIP(host) == nil {
+		tlsCfg.ServerName = host
+	}
+	tlsConn = tls.Client(rawConn, tlsCfg)
 	_ = tlsConn.SetDeadline(time.Now().Add(8 * time.Second))
 	if err := tlsConn.Handshake(); err != nil {
 		res.Error = "tls_handshake:" + err.Error()
@@ -946,22 +947,22 @@ func PathBConnectOnce(host string, cagPort int, plainText string, heartListen ti
 		res.Error = "c108_write:" + err.Error()
 		return res
 	}
-	_ = readDrainTimeout(tlsConn, 500*time.Millisecond, 1<<16)
-
-	if _, err := tlsConn.Write(pkts.hdr163); err != nil {
-		res.Error = "hdr163_write:" + err.Error()
-		return res
-	}
-	_ = readDrainTimeout(tlsConn, 300*time.Millisecond, 1<<16)
-
-	if _, err := tlsConn.Write(pkts.redq163); err != nil {
+	// Send 0x0A mux header + 163B REDQ LinkMess contiguously without swallowing server frames after c108
+	redqFrame := make([]byte, len(pkts.hdr163)+len(pkts.redq163))
+	copy(redqFrame, pkts.hdr163)
+	copy(redqFrame[len(pkts.hdr163):], pkts.redq163)
+	if _, err := tlsConn.Write(redqFrame); err != nil {
 		res.Error = "redq163_write:" + err.Error()
 		return res
 	}
-	s2c := readDrainTimeout(tlsConn, 2*time.Second, 1<<16)
+	s2c := readDrainTimeout(tlsConn, 4*time.Second, 1<<16)
 	res.OKRedqS2C = bytes.Contains(s2c, []byte("REDQ")) && len(s2c) >= 100
 	if !res.OKRedqS2C {
-		res.Error = fmt.Sprintf("redq_s2c_failed(recv=%d)", len(s2c))
+		if len(s2c) >= 4 && s2c[0] == CagCmdDeleteLink {
+			res.Error = fmt.Sprintf("cag_delete_link_after_add_link(link=%d,port=%d,sport=%d,hex=%x)", s2c[1], port, sport, s2c[:min(len(s2c), 16)])
+		} else {
+			res.Error = fmt.Sprintf("redq_s2c_failed(recv=%d,port=%d,sport=%d,hex=%x)", len(s2c), port, sport, s2c[:min(len(s2c), 16)])
+		}
 		return res
 	}
 

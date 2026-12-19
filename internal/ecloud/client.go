@@ -654,6 +654,35 @@ func (c *Client) reloginQuiet() (relogged bool, skipped string, nextInSec int, n
 	return false, "", 0, false, out.Status, out.Error
 }
 
+func (c *Client) getDesktopListWithRelogin() ([]Desktop, error) {
+	httpCli := c.ensureHTTP()
+	list, err := GetDesktopList(httpCli)
+	if err == nil || !IsTokenExpired(err) {
+		return list, err
+	}
+	c.logMsg(fmt.Sprintf("获取桌面列表遇到 token 失效（%v），尝试自动重登刷新会话", err), "warning")
+	relogged, skipped, nextSec, needInt, st, errMsg := c.reloginQuiet()
+	if relogged {
+		c.deps.State.Lock()
+		c.Metrics.L1.Relogins++
+		c.Metrics.NeedsInteractiveLogin = false
+		c.Metrics.SessionSource = "relogin"
+		c.deps.State.Unlock()
+		c.logMsg("自动重登成功，已刷新 token，正在重试获取桌面列表", "success")
+		return GetDesktopList(httpCli)
+	}
+	if needInt {
+		c.deps.State.Lock()
+		c.Metrics.NeedsInteractiveLogin = true
+		c.deps.State.Unlock()
+		return nil, fmt.Errorf("移动公众会话已过期且需要短信验证（%s），请先在面板账号卡片完成登录验证", st)
+	}
+	if skipped == "cooldown" {
+		return nil, fmt.Errorf("移动公众 token 已失效（自动重登冷却中，剩余 %ds），请在账号卡片点击「登录」刷新会话", nextSec)
+	}
+	return nil, fmt.Errorf("移动公众 token 已失效，自动重登失败（%s），请在账号卡片点击「登录」刷新会话", errMsg)
+}
+
 func (c *Client) RefreshDesktops() []map[string]any {
 	if err := c.EnsureSession(); err != nil {
 		c.logMsg("刷新桌面列表失败: "+err.Error(), "error")
@@ -663,7 +692,7 @@ func (c *Client) RefreshDesktops() []map[string]any {
 		return c.snapshotDesktops()
 	}
 	httpCli := c.ensureHTTP()
-	list, err := GetDesktopList(httpCli)
+	list, err := c.getDesktopListWithRelogin()
 	if err != nil {
 		c.logMsg("刷新桌面列表失败: "+err.Error(), "error")
 		c.deps.State.Lock()

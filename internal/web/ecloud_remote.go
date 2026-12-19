@@ -96,9 +96,7 @@ func (s *Server) handleEcloudRemoteWS(w http.ResponseWriter, r *http.Request, ac
 				return
 			}
 			if session := active.Load(); session != nil && session.InputsAvailable() && op == srvWSOpText {
-				if err := forwardRemoteInput(session, payload); err != nil {
-					return
-				}
+				_ = forwardRemoteInput(session, payload)
 			}
 		}
 	}()
@@ -119,20 +117,24 @@ func (s *Server) handleEcloudRemoteWS(w http.ResponseWriter, r *http.Request, ac
 	}
 	target, err := cli.MintRemoteDesktopParams(instanceID)
 	if err != nil {
-		fail("无法获取远程连接票据，请确认账号已登录、云电脑已开机且为 CMSSZTE 底座")
+		fail(fmt.Sprintf("[stage=mint] 获取连接票据失败: %v", err))
 		return
 	}
 	if ctx.Err() != nil {
 		return
 	}
-	if ws.WriteJSON(map[string]string{"type": "status", "stage": "connecting", "message": "正在连接移动云网关…"}) != nil {
+	label := firstNonEmptyStr(target.MachineName, instanceID)
+	log("info", fmt.Sprintf("[stage=mint] 云电脑 [%s] 票据就绪 → CAG=%s:%d (source=%s)", label, target.CAGHost, target.CAGPort, target.GatewaySource))
+	if ws.WriteJSON(map[string]string{"type": "status", "stage": "connecting", "message": fmt.Sprintf("正在连接移动云网关 %s:%d…", target.CAGHost, target.CAGPort)}) != nil {
 		return
 	}
 	dialCtx, dialCancel := context.WithTimeout(ctx, 20*time.Second)
-	mux, ep, err := ecloud.DialCMSSZTETunnel(dialCtx, target.CAGHost, target.CAGPort, target.PlainText)
+	mux, ep, err := ecloud.DialCMSSZTETunnel(dialCtx, target.CAGHost, target.CAGPort, target.PlainText, func(msg string) {
+		log("info", msg)
+	})
 	dialCancel()
 	if err != nil {
-		fail("移动云网关连接失败，请检查网络和 TLS 证书信任链")
+		fail(fmt.Sprintf("移动云网关连接失败: %v", err))
 		return
 	}
 	defer mux.Close()
@@ -162,9 +164,10 @@ func (s *Server) handleEcloudRemoteWS(w http.ResponseWriter, r *http.Request, ac
 		},
 		OnLog: func(message string) { log("info", message) },
 	}
+	ecloud.ApplyTargetCredentials(ep, target)
 	spice, err := ecloud.StartSpiceSession(mux, ep, events)
 	if err != nil {
-		fail("远程桌面通道建立失败，请确认云电脑是否就绪")
+		fail(fmt.Sprintf("远程桌面通道建立失败: %v", err))
 		return
 	}
 	defer spice.Close()
@@ -172,7 +175,6 @@ func (s *Server) handleEcloudRemoteWS(w http.ResponseWriter, r *http.Request, ac
 		return
 	}
 	active.Store(spice)
-	label := firstNonEmptyStr(target.MachineName, instanceID)
 	log("success", fmt.Sprintf("已连接云电脑 [%s] 远程桌面", label))
 	defer log("info", fmt.Sprintf("已断开云电脑 [%s] 远程桌面", label))
 	queue.writeTo(ctx, ws, spice.Done())

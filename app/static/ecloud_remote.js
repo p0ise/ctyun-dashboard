@@ -111,9 +111,9 @@
       </div>
       <div id="ecloud-remote-stage" style="flex:1;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#020617;min-height:0;">
         <canvas id="ecloud-remote-canvas" tabindex="0" width="1280" height="720" style="max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;outline:none;background:#000;box-shadow:0 8px 40px rgba(0,0,0,0.6);cursor:default;"></canvas>
-        <div id="ecloud-remote-overlay" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(2,6,23,0.72);color:#e2e8f0;pointer-events:none;">
+        <div id="ecloud-remote-overlay" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(2,6,23,0.78);color:#e2e8f0;padding:24px;">
           <div style="font-size:32px;">🖥️</div>
-          <div id="ecloud-remote-overlay-text" style="font-size:14px;color:#cbd5e1;max-width:520px;text-align:center;line-height:1.6;">正在建立安全连接...</div>
+          <div id="ecloud-remote-overlay-text" style="font-size:14px;color:#cbd5e1;max-width:680px;text-align:center;line-height:1.6;word-break:break-word;user-select:text;">正在建立安全连接...</div>
         </div>
       </div>
     `;
@@ -235,6 +235,7 @@
       firstFrame: false,
       connected: false,
       readOnly: false,
+      lastError: "",
       softwareDecoders: new Set(),
       mouseMode: 2,
       pressedButtons: 0,
@@ -421,11 +422,17 @@
         const msg = JSON.parse(ev.data);
         switch (msg.type) {
           case "status":
+            if (msg.stage === "error") {
+              state.lastError = msg.message || "";
+            }
             if (msg.stage === "connected" || msg.stage === "readonly") {
-              state.readOnly = msg.stage === "readonly";
-              state.connected = !state.readOnly;
-              document.getElementById("ecloud-remote-cad").disabled = state.readOnly;
-              if (state.readOnly) state.cleanupEvents?.();
+              const nextReadOnly = msg.stage === "readonly";
+              if (nextReadOnly) {
+                state.releaseInputs?.();
+              }
+              state.readOnly = nextReadOnly;
+              state.connected = !nextReadOnly;
+              document.getElementById("ecloud-remote-cad").disabled = nextReadOnly;
             }
             setStatus(msg.stage || "connecting", msg.message || "");
             break;
@@ -475,7 +482,8 @@
         }
         state.decoders.clear();
         state.surfaceGeneration++;
-        setStatus("error", `远程连接已断开${ev.reason ? ` (${ev.reason})` : ""}`);
+        const reason = state.lastError || (ev.reason ? `远程连接已断开 (${ev.reason})` : "远程连接已断开");
+        setStatus("error", reason);
       }
     };
 
@@ -556,7 +564,7 @@
       state.pressedKeys.delete(xt);
       sendInput({ type: "key_up", scancode: encodeSpiceScancode(xt, true) });
     };
-    const onBlur = () => {
+    const releaseActiveInputs = () => {
       flushMove();
       for (let button = 1; button <= 3; button++) {
         if (state.pressedButtons & (1 << (button - 1))) {
@@ -569,6 +577,8 @@
       }
       state.pressedKeys.clear();
     };
+    const onBlur = () => releaseActiveInputs();
+    state.releaseInputs = releaseActiveInputs;
 
     canvas.addEventListener("mousemove", onMouseMove);
     canvas.addEventListener("mousedown", onMouseDown);
