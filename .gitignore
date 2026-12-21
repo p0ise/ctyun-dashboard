@@ -1,0 +1,27 @@
+# Only the empty devices directory belongs to the source tree.
+/data/**
+!/data/devices/
+!/data/devices/.gitkeep
+
+# Local builds and operator files
+/ctyun-dashboard
+/ctyun-dashboard.exe
+/work/
+.env
+.last_firm_auth.json
+/app/ecloud_engine/*.json
+/app/ecloud_engine/path_b/
+/app/ecloud_engine/data/
+
+# Local diagnostics, backups and editor state
+/app/static_backup_v1/
+/analysis/
+/tools/_*
+.workbuddy-ai/
+.workbuddy/
+repro_out.txt
+status_out.txt
+*.tmp
+*.log
+Thumbs.db
+.DS_Store
