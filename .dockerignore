@@ -1,0 +1,25 @@
+# Keep operator data, repository history, local tools and test fixtures off the builder.
+**
+!LICENSE
+!go.mod
+!assets.go
+!cmd/ctyun-dashboard/*.go
+!internal/**/*.go
+**/*_test.go
+!app/ecloud_engine/LICENSE
+
+# Match the public files embedded in assets.go.
+!app/static/index.html
+!app/static/desktop.html
+!app/static/mark.svg
+!app/static/style.css
+!app/static/app.js
+!app/static/core.js
+!app/static/accounts.js
+!app/static/settings.js
+!app/static/art.js
+!app/static/icons.js
+!app/static/qr.js
+!app/static/ecloud_remote.js
+!app/static/desktop_input.js
+!app/static/desktop_video.js

@@ -1,0 +1,3 @@
+# Keep Windows launchers usable when checked out on Unix hosts.
+*.cmd text eol=crlf
+*.bat text eol=crlf

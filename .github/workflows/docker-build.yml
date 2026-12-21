@@ -1,0 +1,87 @@
+name: Publish CTYun Dashboard for Linux
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Select the optional Docker Hub destination
+        id: destination
+        env:
+          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.LEARYCN || secrets.DOCKERHUB_TOKEN || secrets.DOCKER_PASSWORD }}
+        shell: bash
+        run: |
+          if [[ -z "$HUB_USER" && -z "$HUB_TOKEN" ]]; then
+            exit 0
+          fi
+          if [[ ! "$HUB_USER" =~ ^[a-z0-9_-]+$ || -z "$HUB_TOKEN" ]]; then
+            echo "::warning::Incomplete Docker Hub configuration. Publishing to GHCR only."
+            exit 0
+          fi
+          echo "hub=docker.io/$HUB_USER/ctyun-dashboard" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to Docker Hub when configured
+        id: hub
+        if: steps.destination.outputs.hub != ''
+        continue-on-error: true
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.LEARYCN || secrets.DOCKERHUB_TOKEN || secrets.DOCKER_PASSWORD }}
+      - if: steps.hub.outcome == 'failure'
+        run: echo "::warning::Docker Hub login failed. Publishing to GHCR only."
+
+      - uses: docker/metadata-action@v5
+        id: release
+        with:
+          images: |
+            ghcr.io/${{ github.repository }}
+            ${{ steps.hub.outcome == 'success' && steps.destination.outputs.hub || '' }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=raw,value=latest
+
+      - name: Authenticate to GitHub Packages
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          password: ${{ github.token }}
+          username: ${{ github.actor }}
+
+      - name: Publish one manifest for both architectures
+        uses: docker/build-push-action@v6
+        with:
+          platforms: linux/arm64,linux/amd64
+          target: dashboard
+          context: .
+          labels: ${{ steps.release.outputs.labels }}
+          tags: ${{ steps.release.outputs.tags }}
+          push: true

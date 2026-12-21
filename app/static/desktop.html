@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+    </style>
+    <title>天翼云电脑 · 云栈</title>
+  </head>
+  <body>
+    <p role="status">正在连接天翼云电脑…</p>
+    <script>
+      // Navigation cannot attach a Bearer header. The console places only the
+      // target in this tab. Use the existing login and pin it for this desktop.
+      async function connect() {
+        const target = sessionStorage.getItem('ctyun_desktop_target')
+        const token = sessionStorage.getItem('ctyun_auth_token') || localStorage.getItem('ctyun_auth_token')
+        if (!target || !token) throw Error('请先登录控制台，从设备总览打开桌面。')
+        const url = new URL(target, location.origin)
+        const account = url.searchParams.get('accId')
+        if (url.origin !== location.origin || url.pathname !== '/desktop-view' || url.searchParams.has('token') || !account)
+          throw Error('无效的桌面地址，请从控制台重新打开。')
+
+        const send = window.fetch.bind(window)
+        const options = {
+          headers: { Authorization: 'Bearer ' + token },
+          mode: 'same-origin',
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          cache: 'no-store',
+        }
+        const response = await send(url, options)
+        if (response.status === 401 || response.status === 403) throw Error('登录已失效或无权访问，请从控制台重新打开。')
+        if (!response.ok) throw Error('桌面加载失败，请检查云账号登录状态和网络连接。')
+        const html = await response.text()
+        const base = location.origin + '/api/accounts/' + encodeURIComponent(account)
+        const post = (path, init) => send(base + path, { ...options, method: 'POST', ...init })
+        let timer
+        let pending = false
+        async function heartbeat() {
+          if (pending) return
+          pending = true
+          try {
+            const res = await post('/web-active', { signal: AbortSignal.timeout(9000) })
+            if (res.status === 401 || res.status === 403 || res.status === 404) {
+              clearInterval(timer)
+              sessionStorage.removeItem('ctyun_desktop_target')
+              location.replace('/desktop')
+            }
+          } catch {
+            // A missed heartbeat expires server-side. Retry on the next interval.
+          } finally {
+            pending = false
+          }
+        }
+
+        // Never grant allow-same-origin. Only the parent handles console credentials.
+        const frame = document.createElement('iframe')
+        frame.title = '天翼云电脑'
+        frame.setAttribute('sandbox', 'allow-scripts allow-pointer-lock')
+        frame.setAttribute('allow', 'fullscreen *; autoplay *')
+        frame.referrerPolicy = 'no-referrer'
+        frame.srcdoc = html
+        window.addEventListener('pagehide', () => {
+          clearInterval(timer)
+          // Delivery during shutdown is best effort. The server lease is bounded.
+          post('/web-close', { keepalive: true }).catch(() => {})
+        })
+        window.addEventListener('pageshow', (event) => {
+          if (event.persisted) location.reload()
+        })
+        timer = setInterval(heartbeat, 5000)
+        document.body.replaceChildren(frame)
+      }
+      connect().catch((error) => {
+        document.body.textContent = error.message
+      })
+    </script>
+  </body>
+</html>
