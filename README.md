@@ -2,9 +2,13 @@
 
 在一个 Web 面板里管理天翼云电脑、移动云电脑公众版和移动爱家。Go 版把服务端、任务调度、前端和协议资源打包到一个可执行文件里，运行时无需安装 Node.js、Python 或浏览器引擎。
 
-本分支基于 [muyicn/ctyun-dashboard](https://github.com/muyicn/ctyun-dashboard) 的 v2.3.1 代码开发。**v2.4.0-go.1 是 Go 重写版的首次预发布**，目前提供源码和本地构建方式。
+**当前版本**　[v2.4.0-go.1 · 源码预发布](https://github.com/p0ise/ctyun-dashboard/releases/tag/v2.4.0-go.1)　·　[更新日志](CHANGELOG.md)　·　[路线图](ROADMAP.md)　·　[反馈问题](https://github.com/p0ise/ctyun-dashboard/issues)
 
-## 这版改了什么
+本仓库保留与 [muyicn/ctyun-dashboard](https://github.com/muyicn/ctyun-dashboard) 的 Fork 关系。Go 版从上游 [v2.3.1 时的代码](https://github.com/muyicn/ctyun-dashboard/tree/827a07d770c7e39b277787c62557ec18a15c645e) 起独立维护，单独跟踪问题、安排版本和验证平台兼容性。上游修复会按 Go 版的实际需要评估和移植。
+
+当前仅提供源码。请从版本页下载源码并按下方说明本地构建。仓库暂未发布预编译程序或容器镜像。
+
+## Go 版的主要变化
 
 - **部署**　用 Go 1.25 标准库重写后端，移除 Node.js 服务和 Python 侧车。程序启动时从指定的数据目录读取配置。
 - **远程桌面**　为移动公众 CMSSZTE 桌面增加内置网关。浏览器可接收画面、发送键鼠输入和组合键，输入通道断开后会尝试重连。
@@ -69,6 +73,12 @@ go test -race ./...
 ```
 
 服务入口在 [cmd/ctyun-dashboard](cmd/ctyun-dashboard)，静态资源在 [app/static](app/static)，平台适配、调度、鉴权和 Web 服务在 [internal](internal)。仓库的镜像构建工作流只允许手动触发。
+
+## 反馈 Go 版问题
+
+先在[本仓库的 Issues](https://github.com/p0ise/ctyun-dashboard/issues) 搜索已有记录。提交时请注明版本、部署方式、系统架构、云平台和复现步骤。桌面显示异常时，请补充浏览器版本和是否使用 HTTPS。
+
+Issues 对所有人公开。请勿粘贴账号、设备标识、会话、网关地址、密钥、未经处理的截图或完整日志。不要上传 `data/` 目录。
 
 ## 来源与使用范围
 
